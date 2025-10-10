@@ -21,6 +21,7 @@ from scfw.ecosystem import ECOSYSTEM
 from scfw.package import Package
 from scfw.verifier import FindingSeverity, PackageVerifier
 import logging
+from scfw.verifiers.license_resolver.npm_license_resolver import NpmLicenseResolver
 
 _log = logging.getLogger(__name__)
 
@@ -34,7 +35,10 @@ class LicenseVerifier(PackageVerifier):
     def supported_ecosystems(cls) -> set[ECOSYSTEM]:
         return {ECOSYSTEM.Npm, ECOSYSTEM.PyPI}
 
+
     def verify(self, package: Package) -> list[tuple[FindingSeverity, str]]:
+        from scfw.verifiers.license_resolver.npm_license_resolver import NpmLicenseResolver
+        from scfw.verifiers.license_resolver.pypi_license_resolver import PyPiLicenseResolver
 
         def failure_message() -> str:
             return (
@@ -45,8 +49,22 @@ class LicenseVerifier(PackageVerifier):
 
         if package.ecosystem not in self.supported_ecosystems():
             return [(FindingSeverity.WARNING, f"Package ecosystem {package.ecosystem} is not supported")]
+
+        resolver_map = {
+            ECOSYSTEM.Npm: NpmLicenseResolver,
+            ECOSYSTEM.PyPI: PyPiLicenseResolver,
+        }
+
         try:
-            raise ValueError("Simulated failure")
+            resolver = resolver_map.get(package.ecosystem)
+            if resolver:
+                license_info = resolver.fetch_license(package.name, package.version)
+                if not license_info.license:
+                    return [(FindingSeverity.WARNING, failure_message())]
+                elif license_info.license in ["MIT", "Apache-2.0", "BSD-3-Clause"]:
+                    return [(FindingSeverity.WARNING, f"Package {package} has license {license_info.license}")]
+                elif license_info.license in ["GPL-3.0", "AGPL-3.0"]:
+                    return [(FindingSeverity.CRITICAL, f"Package {package} has license {license_info.license}")]
         except Exception as e:
             _log.warning(f"License resolution failed for package {package}: {e}")
             return [(FindingSeverity.WARNING, failure_message())]
